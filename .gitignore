@@ -3,3 +3,4 @@ __pycache__/
 *.out
 project000
 project13
+.venv
