@@ -2,34 +2,46 @@
 import sys
 
 if len(sys.argv) != 2:
-    print(f'Usage: {sys.argv[0]} [path to file/directory]')
+    print(f"Usage: {sys.argv[0]} [path to file/directory]")
     sys.exit()
 
 import os
 from Compilation_Engine import CompilationEngine
-from pathlib import Path # pathlib is an object-oriented replacement for os.path, used for filesystem paths.
+from pathlib import (
+    Path,
+)  # pathlib is an object-oriented replacement for os.path, used for filesystem paths.
 
 # CREATE A DIRECTORY "output" EVERY TIME THE COMPILER IS CALLED (if such a directory is non-existent)
 
+
 def jack_compiler(file_path):
-    if os.path.isfile(file_path):# Check if the file_path is a file
-        output_file = file_path.replace('.jack', '.vm')
+    if os.path.isfile(file_path):  # Check if the file_path is a file
+        output_file = file_path.replace(".jack", ".vm")
         compilation_engine = CompilationEngine(file_path, output_file)
-        #construct the compilation engine with the out-put file name
+        # construct the compilation engine with the out-put file name
         compilation_engine.compile_class()
         compilation_engine.close()
-        print('finished compiling')
+        print("finished compiling")
 
-    elif os.path.isdir(file_path):# Check if the file_path is a directory
-        directory = Path(file_path) # Using both pathlib path and OS.path???
-        for file in directory.glob("*.jack"): # Returns all files or directories matching a specified pattern
-            output_file = file.with_suffix('.vm') # replaces all specified suffixes above (.jack) with (.vm)
-            compilation_engine = CompilationEngine(str(file), str(output_file))  # CompilationEngine takes two strings as inputs
-            print(f"Checking file: {file}")  # Debug line to see the files currently being checked
+    elif os.path.isdir(file_path):  # Check if the file_path is a directory
+        directory = Path(file_path)  # Using both pathlib path and OS.path???
+        for file in directory.glob(
+            "*.jack"
+        ):  # Returns all files or directories matching a specified pattern
+            output_file = file.with_suffix(
+                ".vm"
+            )  # replaces all specified suffixes above (.jack) with (.vm)
+            compilation_engine = CompilationEngine(
+                str(file), str(output_file)
+            )  # CompilationEngine takes two strings as inputs
+            print(
+                f"Checking file: {file}"
+            )  # Debug line to see the files currently being checked
             compilation_engine.compile_class()
             # print('got here' + '\n')
             compilation_engine.close()
-        print('finished compiling')
+        print("finished compiling")
+
 
 jack_compiler(sys.argv[1])
 
