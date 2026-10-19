@@ -1,3 +1,5 @@
+#!/bin/python3
+
 from Jack_Tokenizer import JackTokenizer
 from Symbol_Table import SymbolTable
 from VM_Writer import VMWriter
@@ -273,107 +275,117 @@ class CompilationEngine:
                 self._advance()  # this is to _advance past the commas ','. check that this is right.
             self.num_args += 1
 
+    def compile_term_int(self):
+        self.vm_writer.write_push(
+            "constant", self.tokenizer.int_val()
+        )  # 'push' 'constant' val
+        self._advance()
+
+    def compile_term_string(self):
+        string = self.tokenizer.string_val()
+        self.vm_writer.write_push("constant", len(string))
+        self.vm_writer.write_call("String.new", 1)
+        for i in range(len(string)):
+            self.vm_writer.write_push("constant", ord(string[i]))
+            self.vm_writer.write_call(
+                "String.appendChar", 2
+            )  # two, because I need to keep "arg 0"/"this 0" in mind.
+        # self._advance()
+
+    def compile_term_keyword(self):
+        if self.tokenizer.current_token in ("false", "null"):
+            self.vm_writer.write_push("constant", 0)
+        elif self.tokenizer.current_token == "true":
+            self.vm_writer.write_push("constant", 1)
+            self.vm_writer.write_arithmetic("neg")
+        else:
+            self.vm_writer.write_push("pointer", 0)
+        self._advance()
+
+    def compile_term_identifier(self):
+        iden_name = self.tokenizer.identifier()
+        self._advance()
+        if self.tokenizer.current_token == ".":  # subroutine call
+            self._advance()  # subroutine name
+            subroutine_name = self.tokenizer.identifier()
+            self._advance()  # opening parenthesis
+            self.compile_expression_list()
+            if iden_name in self.objects:
+                self.vm_writer.write_push(
+                    self.symbol_table.kind_of(iden_name),
+                    self.symbol_table.index_of(iden_name),
+                )
+                self.vm_writer.write_call(
+                    self.objects[iden_name] + "." + subroutine_name,
+                    self.num_args + 1,
+                )  # +1 to include 'this'
+            else:
+                self.vm_writer.write_call(
+                    iden_name + "." + subroutine_name, self.num_args
+                )
+            self._advance()
+
+        elif self.tokenizer.current_token == "[":
+            # let x = arr[i] == push arr, push index, add, pop pointer 1, push that 0, pop x
+            self.vm_writer.write_push(
+                self.symbol_table.kind_of(iden_name),
+                self.symbol_table.index_of(iden_name),
+            )
+            self._advance()
+            self.compile_expression()
+            self._advance()  # ']'
+            self.vm_writer.write_arithmetic(
+                "+"
+            )  # add the index to the base address of the array.
+            self.vm_writer.write_pop("pointer", 1)  # I pop the index into "that 0".
+            self.vm_writer.write_push("that", 0)
+
+        elif self.tokenizer.current_token == "(":
+            self.vm_writer.write_push("pointer", 0)
+            self.compile_expression_list()
+            self.vm_writer.write_call(
+                self.class_name + "." + iden_name, self.num_args + 1
+            )  # + 1 because of "this"
+            self._advance()
+
+        else:
+            self.vm_writer.write_push(
+                self.symbol_table.kind_of(iden_name),
+                self.symbol_table.index_of(iden_name),
+            )
+
+    def compile_term_symbol(self):
+        if self.tokenizer.current_token == "(":
+            self._advance()
+            self.compile_expression()
+            self._advance()
+        elif self.tokenizer.current_token in {"-", "~"}:
+            if (
+                self.tokenizer.current_token == "-"
+            ):  # I can't have '-' as two different operators in the commands dictionary. (sub & neg)
+                self.op = "neg"
+            else:
+                self.op = self.tokenizer.current_token
+            self._advance()
+            self.compile_expression()
+            self.vm_writer.write_arithmetic(self.op)
+
     def compile_term(self):
         # TERM SYNTAX: intConst | strConst | keywordConst | (varName | varName '[' expression ']') | subroutineCall | '(' expression ')' | unaryOp term.
         if self.tokenizer.token_type() == "int_const":
-            self.vm_writer.write_push(
-                "constant", self.tokenizer.int_val()
-            )  # 'push' 'constant' val
-            self._advance()
+            self.compile_term_int()
 
         elif self.tokenizer.token_type() == "string_const":
-            string = self.tokenizer.string_val()
-            self.vm_writer.write_push("constant", len(string))
-            self.vm_writer.write_call("String.new", 1)
-            for i in range(len(string)):
-                self.vm_writer.write_push("constant", ord(string[i]))
-                self.vm_writer.write_call(
-                    "String.appendChar", 2
-                )  # two, because I need to keep arg 0/this 0 in mind.
-            # self._advance()
+            self.compile_term_string()
 
         elif self.tokenizer.token_type() == "keyword":  # true, false, null, and this.
-            if self.tokenizer.current_token in ("false", "null"):
-                self.vm_writer.write_push("constant", 0)
-            elif self.tokenizer.current_token == "true":
-                self.vm_writer.write_push("constant", 1)
-                self.vm_writer.write_arithmetic("neg")
-            else:
-                self.vm_writer.write_push("pointer", 0)
-            self._advance()
+            self.compile_term_keyword()
 
         elif self.tokenizer.token_type() == "identifier":
-            iden_name = self.tokenizer.identifier()
-            self._advance()
-            if self.tokenizer.current_token == ".":  # subroutine call
-                self._advance()  # subroutine name
-                subroutine_name = self.tokenizer.identifier()
-                self._advance()  # opening parenthesis
-                self.compile_expression_list()
-                if iden_name in self.objects.keys():
-                    # if iden_name == self.class_name:
-                    self.vm_writer.write_push(
-                        self.symbol_table.kind_of(iden_name),
-                        self.symbol_table.index_of(iden_name),
-                    )
-                    # else:
-                    #     self.vm_writer.write_push(self.symbol_table.kind_of(iden_name), self.symbol_table.index_of(iden_name))
-                    self.vm_writer.write_call(
-                        self.objects[iden_name] + "." + subroutine_name,
-                        self.num_args + 1,
-                    )  # +1 to include 'this'
-                else:
-                    self.vm_writer.write_call(
-                        iden_name + "." + subroutine_name, self.num_args
-                    )
-                self._advance()
+            self.compile_term_identifier()
 
-            elif self.tokenizer.current_token == "[":
-                # let x = arr[i] == push arr, push index, add, pop pointer 1, push that 0, pop x
-                self.vm_writer.write_push(
-                    self.symbol_table.kind_of(iden_name),
-                    self.symbol_table.index_of(iden_name),
-                )
-                self._advance()
-                self.compile_expression()
-                self._advance()  # ']'
-                self.vm_writer.write_arithmetic(
-                    "+"
-                )  # add the index to the base address of the array.
-                self.vm_writer.write_pop("pointer", 1)  # I pop the index into "that 0".
-                self.vm_writer.write_push("that", 0)
-
-            elif self.tokenizer.current_token == "(":
-                self.vm_writer.write_push("pointer", 0)
-                self.compile_expression_list()
-                self.vm_writer.write_call(
-                    self.class_name + "." + iden_name, self.num_args + 1
-                )  # + 1 because of "this"
-                self._advance()
-
-            else:
-                self.vm_writer.write_push(
-                    self.symbol_table.kind_of(iden_name),
-                    self.symbol_table.index_of(iden_name),
-                )
-
-        elif (
-            self.tokenizer.token_type() == "symbol"
-        ):  # and not self.tokenizer.current_token in {'-', '~'}:
-            if self.tokenizer.current_token == "(":
-                self._advance()
-                self.compile_expression()
-                self._advance()
-            elif self.tokenizer.current_token in {"-", "~"}:
-                if (
-                    self.tokenizer.current_token == "-"
-                ):  # I can't have '-' as two different operators in the commands dictionary. (sub & neg)
-                    self.op = "neg"
-                else:
-                    self.op = self.tokenizer.current_token
-                self._advance()
-                self.compile_expression()
-                self.vm_writer.write_arithmetic(self.op)
+        elif self.tokenizer.token_type() == "symbol":
+            self.compile_term_symbol()
 
     def close(self):
         self.tokenizer.close()
