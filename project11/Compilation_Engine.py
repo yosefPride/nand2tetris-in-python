@@ -13,13 +13,13 @@ class CompilationEngine:
         self.vm_writer = VMWriter(output_file)
         self.symbol_table = SymbolTable()
 
-        self.iden_type = self.iden_kind = self.op = self.class_name = None
-        self.label_counter = self.num_locals = self.num_args = 0
+        self.iden_type = self.iden_kind = self.op = self.class_name = None  #TODO: Must be a better way to do this.
+        self.label_counter = self.num_locals = self.num_args = 0  #TODO: Must be a better way to do this.
         self.special_ops = {"*": "Math.multiply", "/": "Math.divide"}
         self.objects = {}
         # self.is_method = False
 
-    def get_unique_label(self, base_name):
+    def _get_unique_label(self, base_name):
         label = f"{base_name}_{self.label_counter}"
         self.label_counter += 1
         return label
@@ -39,6 +39,8 @@ class CompilationEngine:
             elif self.tokenizer.current_token in {"constructor", "function", "method"}:
                 self.compile_subroutine()
             self._advance()
+
+        self.close()
 
     def compile_class_var_dec(self):
         # CLASS VAR DEC SYNTAX: ('static' | 'field') type varName (',' varName)*zero or more ';'
@@ -140,7 +142,7 @@ class CompilationEngine:
         self._advance()
         self.compile_expression()
         self.vm_writer.write_arithmetic("~")  # not
-        label1 = self.get_unique_label("L")
+        label1 = self._get_unique_label("L")
         self.vm_writer.write_if(label1)
         # closing parenthesis
         self._advance()
@@ -148,7 +150,7 @@ class CompilationEngine:
         while self.tokenizer.token_type() == "symbol":
             self._advance()
 
-        label2 = self.get_unique_label("L")
+        label2 = self._get_unique_label("L")
         while self.tokenizer.current_token != "}":
             self.compile_statements()
 
@@ -174,11 +176,11 @@ class CompilationEngine:
         # WHILE SYNTAX: 'while' '(' expression ')' '{' statements '}'
         self._advance()
         self._advance()  # Opening parenthesis
-        expression_false = self.get_unique_label("L")
+        expression_false = self._get_unique_label("L")
         self.vm_writer.write_label(expression_false)
         self.compile_expression()
         self.vm_writer.write_arithmetic("~")
-        expression_true = self.get_unique_label("L")
+        expression_true = self._get_unique_label("L")
         self.vm_writer.write_if(expression_true)
         self._advance()  #')'
         self._advance()  #'{'
