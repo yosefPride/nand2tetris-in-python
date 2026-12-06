@@ -7,13 +7,10 @@ class SymbolTable:
         self.statics = {}
         self.args = {}
         self.vars = {}
-        # self.class_scope = {}
-        # self.subroutine_scope = {}
 
     def start_subroutine(self) -> None:
         self.vars.clear()
         self.args.clear()
-        # self.subroutine_scope.clear()
 
     def define(
         self, identifier_name: str, identifier_type: str, identifier_kind: str
