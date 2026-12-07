@@ -16,13 +16,13 @@ class SymbolTable:
         self, identifier_name: str, identifier_type: str, identifier_kind: str
     ) -> None:
         if identifier_kind == "field":
-            self.fields[identifier_name] = (identifier_type, "this")
+            self.fields[identifier_name] = (identifier_type, "this", len(self.fields))
         elif identifier_kind == "static":
-            self.statics[identifier_name] = (identifier_type, "static")
+            self.statics[identifier_name] = (identifier_type, "static", len(self.statics))
         elif identifier_kind == "var":
-            self.vars[identifier_name] = (identifier_type, "local")
+            self.vars[identifier_name] = (identifier_type, "local", len(self.vars))
         elif identifier_kind == "arg":
-            self.args[identifier_name] = (identifier_type, "argument")
+            self.args[identifier_name] = (identifier_type, "argument", len(self.args))
 
     def var_count(self, identifier_kind: str) -> int:
         counts = {
@@ -36,24 +36,18 @@ class SymbolTable:
         except KeyError:
             raise ValueError("Invalid identifier kind") from None
 
-    def kind_of(self, identifier_name: str) -> str:
+    def _find_identifier(self, identifier_name: str) -> str:
         for table in (self.vars, self.args, self.fields, self.statics):
             if identifier_name in table:
-                return table[identifier_name][1]
+                return table[identifier_name]
+            
+        raise ValueError("Invalid identifier") 
 
-        raise ValueError("Invalid identifier")
+    def kind_of(self, identifier_name: str) -> str:
+        return self._find_identifier(identifier_name)[1]
 
     def type_of(self, identifier_name: str) -> str:
-        for table in (self.vars, self.args, self.fields, self.statics):
-            if identifier_name in table:
-                return table[identifier_name][0]
-
-        raise ValueError("Invalid identifier")
+        return self._find_identifier(identifier_name)[0]
 
     def index_of(self, identifier_name: str) -> int:
-        for table in (self.vars, self.args, self.fields, self.statics):
-            if identifier_name in table:
-                key_list = list(table.keys())
-                return key_list.index(identifier_name)
-
-        raise ValueError("must be an identifier type.")
+        return self._find_identifier(identifier_name)[2]
