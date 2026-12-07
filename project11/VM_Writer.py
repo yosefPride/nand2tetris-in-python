@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+
 class VMWriter:
 
     def __init__(self, output):
@@ -11,7 +13,10 @@ class VMWriter:
         self.output_file.write('pop ' + segment + ' ' + str(index) + '\n')
 
     def write_arithmetic(self, command):
-        self.output_file.write(self.arithmetic_commands.get(command) + '\n')
+        if command not in self.arithmetic_commands:
+            raise ValueError(f"Invalid arithmetic command: {command}")
+
+        self.output_file.write(self.arithmetic_commands[command] + '\n')
 
     def write_label(self, label):
         self.output_file.write('label ' + label + '\n')
