@@ -58,7 +58,7 @@ class JackTokenizer:
             return "string_const"
         raise ValueError("Invalid token type") 
 
-    def get_current_token(self):
+    def get_current_token(self) -> str:
         if self.token_type() == "string_const":
             token: str = self._current_token.split('"')[1]
             return token
