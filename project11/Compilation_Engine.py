@@ -13,11 +13,9 @@ class CompilationEngine:
         self.vm_writer = VMWriter(output_file)
         self.symbol_table = SymbolTable()
 
-        self.iden_type = self.iden_kind = self.op = self.class_name = None  #TODO: Must be a better way to do this.
-        self.label_counter = self.num_locals = self.num_args = 0  #TODO: Must be a better way to do this.
-        self.special_ops = {"*": "Math.multiply", "/": "Math.divide"}
-        self.objects = {}
-        # self.is_method = False
+        self.class_name = ""
+        self.label_counter = 0
+        self.objects = {}  # TODO: Must be a better way to do this.
 
     def _get_unique_label(self, base_name):
         label = f"{base_name}_{self.label_counter}"
@@ -27,155 +25,190 @@ class CompilationEngine:
     def _advance(self):
         self.tokenizer.advance()
 
-    def compile_class(self):
-        # CLASS STRUCTURE: 'class' className '{' classVarDec(*zero or more) subroutineDec(*zero or more) '}'
-        self._advance()  # 'class'
-        self._advance()  # class name
-        self.class_name = self.tokenizer.current_token
+    def _current_token(self) -> str:
+        return self.tokenizer.get_current_token()
+
+    def _define_variables(self, iden_kind: str) -> int:
         self._advance()
-        while self.tokenizer.has_more_tokens() and self.tokenizer.current_token != "}":
-            if self.tokenizer.current_token in {"field", "static"}:
+        iden_type = self._current_token()
+        num_locals = 0
+        while self._current_token() != ";":
+            self._advance()
+            self.symbol_table.define(self._current_token(), iden_type, iden_kind)
+            if iden_type not in self.tokenizer.keywords:
+                self.objects[str(self._current_token())] = str(iden_type)
+            self._advance()
+            if iden_kind == "var":
+                num_locals += 1
+        return num_locals
+
+    def compile_class(self):
+        """
+        Class syntax:
+            'class' className '{' classVarDec* subroutineDec* '}'
+        """
+        self._advance()
+        self._advance()
+        self.class_name = self._current_token()
+        self._advance()
+        while self.tokenizer.has_more_tokens() and self._current_token() != "}":
+            if self._current_token() in {"field", "static"}:
                 self.compile_class_var_dec()
-            elif self.tokenizer.current_token in {"constructor", "function", "method"}:
+            elif self._current_token() in {
+                "constructor",
+                "function",
+                "method",
+            }:
                 self.compile_subroutine()
             self._advance()
 
         self.close()
 
     def compile_class_var_dec(self):
-        # CLASS VAR DEC SYNTAX: ('static' | 'field') type varName (',' varName)*zero or more ';'
-        self.iden_kind = self.tokenizer.current_token
-        self._advance()
-        self.iden_type = self.tokenizer.current_token
-        while self.tokenizer.current_token != ";":
-            self._advance()
-            self.symbol_table.define(
-                self.tokenizer.current_token, self.iden_type, self.iden_kind
-            )
-            if self.iden_type not in self.tokenizer.keywords:
-                self.objects[str(self.tokenizer.current_token)] = str(self.iden_type)
-            self._advance()
+        """
+        Class variable declaration syntax:
+            ('static' | 'field') type varName (',' varName)* ';'
+        """
+        self._define_variables(iden_kind=self._current_token())
 
     def compile_subroutine(self):
-        # "constructor" type constructorName '(' parameterList ')' constructor body
-        func_type = self.tokenizer.current_token
-        if func_type == "method":  # every method must have this as its first argument.
+        """
+        Subroutine syntax:
+            subroutineKind type subroutineName '(' parameterList ')' subroutineBody
+        """
+        subroutine_kind = self._current_token()
+        if (
+            subroutine_kind == "method"
+        ):  # every method must have "this" as its first argument.
             self.symbol_table.define("this", self.class_name, "arg")
-            # self.is_method = True
         self.symbol_table.start_subroutine()  # creates new subroutine symbol table.
-        self._advance()  # type
-        self._advance()  # name
-        name = self.tokenizer.identifier()  # name
-        self._advance()  # opening parenthesis
+        self._advance()
+        self._advance()
+        subroutine_name = self._current_token()
+        self._advance()  # '('
         self.compile_parameter_list()
-        self._advance()  # closing parenthesis
+        self._advance()  # ')'
 
-        # SUBROUTINE BODY
-        self.compile_subroutine_body(func_type, name)
-        # self.is_method = False
+        self.compile_subroutine_body(subroutine_kind, subroutine_name)
 
-    def compile_subroutine_body(self, func_type, name):
-        self._advance()  # opening curly bracket
-        while self.tokenizer.current_token == "var":
-            self.compile_var_dec()
+    def compile_subroutine_body(self, subroutine_kind: str, subroutine_name: str):
+        self._advance()  # '{'
+        num_locals = 0
+
+        while self._current_token() == "var":
+            num_locals += self.compile_var_dec()
             self._advance()
-        self.vm_writer.write_function(self.class_name + "." + name, self.num_locals)
-        self.num_locals = 0
-        if func_type == "constructor":
+        self.vm_writer.write_function(
+            self.class_name + "." + subroutine_name, num_locals
+        )
+        if subroutine_kind == "constructor":
             # setting the amount of space to allocate according to how many field variables there are.
             self.vm_writer.write_push("constant", self.symbol_table.var_count("field"))
-            self.vm_writer.write_call(
-                "Memory.alloc", 1
-            )  # calls memory.alloc on the number pushed above.
+            self.vm_writer.write_call("Memory.alloc", 1)
             # anchors 'this' at the base address. so that when the constructor gets called, the caller can then use the base address of the object
             self.vm_writer.write_pop("pointer", 0)
-        elif func_type == "method":
+        elif subroutine_kind == "method":
             self.vm_writer.write_push("argument", 0)
             self.vm_writer.write_pop("pointer", 0)
-        # Happens for every function type.
-        while self.tokenizer.current_token in {"if", "while", "let", "do", "return"}:
-            self.compile_statements()
 
-    def compile_parameter_list(self):  # adds all arguments to the arg symbol table.
-        # PARAMETER LIST SYNTAX: type varName (',' type varName)*zero or more
-        while self.tokenizer.current_token != ")":
+        self.compile_statements()
+
+    def compile_parameter_list(self):
+        """
+        Adds all parameters to the argument symbol table.
+
+        PARAMETER LIST SYNTAX:
+            type varName (',' type varName)*
+        """
+        # (int ax, int ay, int asize)
+        while self._current_token() != ")":
             self._advance()
-            if self.tokenizer.current_token != ")":  # this is where I added a line.
-                self.iden_type = self.tokenizer.current_token  # type. and I should think about the possibility of it being AN 'identifier'
+            if self._current_token() != ")":
+                iden_type = self._current_token()  # type. and I should think about the possibility of it being an 'identifier'
+                # print("\niden type: ", self._current_token())
                 self._advance()
+                # print("iden name: ", self._current_token())
                 self.symbol_table.define(
-                    self.tokenizer.identifier(), self.iden_type, "arg"
+                    self._current_token(), iden_type, "arg"
                 )  # varName
                 self._advance()
+                # print("comma or ')':", self._current_token(), '\n')
 
     def compile_var_dec(self):
-        # VAR DEC SYNTAX: 'var' type varName (',' varName)*zero or more. ';'
-        self._advance()  # type
-        self.iden_type = self.tokenizer.current_token
-        while self.tokenizer.current_token != ";":
-            self._advance()
-            self.symbol_table.define(
-                self.tokenizer.current_token, self.iden_type, "var"
-            )
-            if self.iden_type not in self.tokenizer.keywords:
-                self.objects[str(self.tokenizer.current_token)] = str(self.iden_type)
-            self._advance()
-            self.num_locals += 1
+        """
+        Var dec syntax:
+            'var' type varName (',' varName)* ';'
+
+        Declares one or more variables of the specified type.
+        """
+        return self._define_variables("var")
 
     def compile_statements(self):
-        if self.tokenizer.current_token == "if":
-            self.compile_if()
-        elif self.tokenizer.current_token == "while":
-            self.compile_while()
-        elif self.tokenizer.current_token == "let":
-            self.compile_let()
-        elif self.tokenizer.current_token == "do":
-            self.compile_do()
-        elif self.tokenizer.current_token == "return":
-            self.compile_return()
+        while (token := self._current_token()) in {
+            "if",
+            "while",
+            "let",
+            "do",
+            "return",
+        }:
+            if token == "if":
+                self.compile_if_statement()
+            elif token == "while":
+                self.compile_while_statement()
+            elif token == "let":
+                self.compile_let_statement()
+            elif token == "do":
+                self.compile_do_statement()
+            elif token == "return":
+                self.compile_return_statement()
+            else:
+                raise ValueError("Invalid statement keyword")
 
-    def compile_if(self):
-        # IF SYNTAX: 'if' '(' expression ')' '{' statements '}'
-        # VM syntax for 'if': compile expression, 'not', if-goto label, label, statements
-        self._advance()
-        # opening parenthesis
-        self._advance()
+    def compile_if_statement(self):
+        """
+        if-else syntax:
+            'if' '(' expression ')' '{' statements '}' ('else' '{' statements '}')? zero or one.
+
+        VM TRANSLATION:
+            expression
+            'not'
+            if-goto else_label
+            statements
+            goto after_else
+            else_label
+            statements
+            after_else
+        """
+        self._advance()  # '('
+        self._advance()  # expression
         self.compile_expression()
         self.vm_writer.write_arithmetic("~")  # not
-        label1 = self._get_unique_label("L")
-        self.vm_writer.write_if(label1)
-        # closing parenthesis
+        else_label = self._get_unique_label("L")
+        self.vm_writer.write_if(else_label)
+        self._advance()  # ')'
+        self._advance()  # '{'
+        after_else = self._get_unique_label("L")
+        self.compile_statements()
         self._advance()
-        # left curly bracket '{'
-        while self.tokenizer.token_type() == "symbol":
-            self._advance()
 
-        label2 = self._get_unique_label("L")
-        while self.tokenizer.current_token != "}":
+        if self._current_token() == "else":
+            self.vm_writer.write_goto(after_else)
+        self.vm_writer.write_label(else_label)
+
+        if self._current_token() == "else":
+            self._advance()  # '{'
+            self._advance()
             self.compile_statements()
-
-        # For the if statement '}'
-        self._advance()  # since there isn't always an 'else' statement, I'll need to _advance after every statement.
-        if self.tokenizer.current_token == "else":
-            self.vm_writer.write_goto(label2)
-        self.vm_writer.write_label(label1)
-
-        # ELSE SYNTAX: ('else' '{' statements '}')? zero or one.
-        if self.tokenizer.current_token == "else":
-            # 'else'
+            self.vm_writer.write_label(after_else)
             self._advance()
-            # left curly bracket '{'
-            self._advance()
-            while self.tokenizer.current_token != "}":
-                self.compile_statements()
-            self.vm_writer.write_label(label2)
-            # right curly bracket '}'
-            self._advance()  # I'm advancing here (and in all the other statements) so that I can peacefully _advance to check for 'else' statements.
 
-    def compile_while(self):
-        # WHILE SYNTAX: 'while' '(' expression ')' '{' statements '}'
+    def compile_while_statement(self):
+        """
+        while statement syntax:
+            'while' '(' expression ')' '{' statements '}'
+        """
         self._advance()
-        self._advance()  # Opening parenthesis
+        self._advance()  # '('
         expression_false = self._get_unique_label("L")
         self.vm_writer.write_label(expression_false)
         self.compile_expression()
@@ -184,32 +217,41 @@ class CompilationEngine:
         self.vm_writer.write_if(expression_true)
         self._advance()  #')'
         self._advance()  #'{'
-        while self.tokenizer.current_token != "}":
-            self.compile_statements()
+        self.compile_statements()
         self.vm_writer.write_goto(expression_false)
         self.vm_writer.write_label(expression_true)
         self._advance()
 
-    def compile_let(self):
-        # LET SYNTAX: 'let' varName ('[' expression ']')? '=' expression ';' # '?' meaning zero or one.
+    def compile_let_statement(self):
+        """
+        let syntax:
+            'let' varName ('[' expression ']')? '=' expression ';'
+
+        Example:
+            let y = y + dy;
+
+        VM translation:
+            push this 1
+            push local 1
+            add
+            pop this 1
+        """
         # when I encounter a variable, I look it up in the subroutine level symbol table, if it isn't there, I look it up in the class level symbol table,
         # and if I can't find it there either, then it must be undefined.
-        # EXAMPLE FOR LET STATEMENT: let y = y + dy; VM CODE: push this 1, push local 1, add, pop this 1.
         self._advance()
-        pop_value = self.tokenizer.identifier()  # variable to which I will pop
-        self._advance()  # if it's assigning a value to an index in an array then this is a '[', otherwise it's a '='.
-        if self.tokenizer.current_token == "[":
+        pop_to = self._current_token()
+        self._advance()  # '[' or '='
+        if self._current_token() == "[":
             # let arr[i] = x == push arr, compileExpression, add, compileExpression, pop temp 0 ,pop pointer 1, push temp 0, pop that 0
             self.vm_writer.write_push(
-                self.symbol_table.kind_of(pop_value),
-                self.symbol_table.index_of(pop_value),
-            )  # popping the final result into the let statement's variable.
+                self.symbol_table.kind_of(pop_to), self.symbol_table.index_of(pop_to)
+            )
             self._advance()
             self.compile_expression()
             self.vm_writer.write_arithmetic("+")
             self._advance()
             self._advance()
-            self.compile_expression()  # expression
+            self.compile_expression()
             self.vm_writer.write_pop("temp", 0)
             self.vm_writer.write_pop("pointer", 1)
             self.vm_writer.write_push("temp", 0)
@@ -217,101 +259,99 @@ class CompilationEngine:
             self._advance()
         else:
             self._advance()
-            self.compile_expression()  # expression
-            # if it's assigning a value to an index in an array then this is a ']', otherwise it's a ';'.
-            self._advance()  # even if there isn't a continuation here I need to _advance, because I need to _advance in compile_if().
-            if (
-                self.tokenizer.current_token == "="
-            ):  # I only get here when it's assigning a value to an array index. so this is a '=' sign.
+            self.compile_expression()
+            self._advance()
+            if self._current_token() == "=":
                 self._advance()
-                self.compile_expression()  # expression
-                self._advance()  # I _advance here and in all other statements, because I need to _advance in compile_if().
+                self.compile_expression()
+                self._advance()
             self.vm_writer.write_pop(
-                self.symbol_table.kind_of(pop_value),
-                self.symbol_table.index_of(pop_value),
-            )  # popping the final result into the let statement's variable.
+                self.symbol_table.kind_of(pop_to), self.symbol_table.index_of(pop_to)
+            )
 
-    def compile_do(self):
-        # DO SYNTAX: 'do' subroutineCall ';'.
-        # subroutine syntax = subroutineName '(' expressionList ')' | (className | varName) '.' subroutineName '(' expressionList ')'
+    def compile_do_statement(self):
+        """
+        Do statement syntax:
+            'do' subroutineCall ';'
+
+        Subroutine call syntaxs:
+            1. subroutineName '(' expressionList ')'
+            2. (className | varName) '.' subroutineName '(' expressionList ')'
+        """
         self._advance()
         self.compile_expression()
-        self._advance()  #';'
+        self._advance()
         self.vm_writer.write_pop("temp", 0)  # gets rid of the return value.
 
-    def compile_return(self):
-        # RETURN SYNTAX: 'return' expression? zero or one times. ';'
+    def compile_return_statement(self):
+        """Return statement syntax: 'return', optionally followed by an expression, and terminated by a semicolon (`;`)."""
         self._advance()
-        if self.tokenizer.current_token == ";":
+        if self._current_token() == ";":
             self.vm_writer.write_push("constant", 0)
         else:
             self.compile_expression()
         self.vm_writer.write_return()
-        self._advance()  # I'm advancing here (and in all the other statements) so that I can peacefully _advance to check for 'else' statements.
+        self._advance()
 
     def compile_expression(self):
-        # EXPRESSION SYNTAX: term (operator, term)* ("*" means zero or more)
+        """An expression consists of a term, optionally followed by one or more operator-term pairs."""
+        special_ops: dict = {"*": "Math.multiply", "/": "Math.divide"}
+
         self.compile_term()
-        if self.tokenizer.current_token in {"+", "-", "=", "|", ">", "<", "&"}:
-            op = self.tokenizer.symbol()
+        if self._current_token() in self.vm_writer.arithmetic_commands:
+            op = self._current_token()
             self._advance()
             self.compile_term()
             self.vm_writer.write_arithmetic(op)
-        elif self.tokenizer.current_token in {"*", "/"}:
-            op = self.tokenizer.symbol()
+        elif self._current_token() in {"*", "/"}:
+            op = self._current_token()
             self._advance()
             self.compile_term()
-            self.vm_writer.write_call(self.special_ops.get(op), 2)
+            self.vm_writer.write_call(special_ops[op], 2)
 
     def compile_expression_list(self):
-        # EXPRESSION LIST SYNTAX: (expression (',' expression)*)? there can be an empty expression list, or a list with one or more expressions.
+        """A list of zero or more expressions."""
         self._advance()
-        # if I'm in a method call, num_args should start at 1. (because arg 0 is the object)
-        # if self.is_method:
-        #     self.num_args = 1
-        # else: self.num_args = 0
-        self.num_args = 0
-        while self.tokenizer.current_token != ")":
+        num_args = 0
+        while self._current_token() != ")":
             self.compile_expression()
-            if self.tokenizer.current_token != ")":
-                self._advance()  # this is to _advance past the commas ','. check that this is right.
-            self.num_args += 1
+            if self._current_token() != ")":
+                self._advance()  # this is to _advance past the commas ','.
+            num_args += 1
+        return num_args
 
-    def compile_term_int(self):
-        self.vm_writer.write_push(
-            "constant", self.tokenizer.int_val()
-        )  # 'push' 'constant' val
+    def _compile_term_int(self):
+        self.vm_writer.write_push("constant", self._current_token())
         self._advance()
 
-    def compile_term_string(self):
-        string = self.tokenizer.string_val()
+    def _compile_term_string(self):
+        string = self._current_token()
         self.vm_writer.write_push("constant", len(string))
         self.vm_writer.write_call("String.new", 1)
         for i in range(len(string)):
             self.vm_writer.write_push("constant", ord(string[i]))
             self.vm_writer.write_call(
                 "String.appendChar", 2
-            )  # two, because I need to keep "arg 0"/"this 0" in mind.
-        # self._advance()
+            )  # two, because I need to keep "this 0" in mind.
 
-    def compile_term_keyword(self):
-        if self.tokenizer.current_token in ("false", "null"):
+    def _compile_term_keyword(self):
+        if self._current_token() in ("false", "null"):
             self.vm_writer.write_push("constant", 0)
-        elif self.tokenizer.current_token == "true":
+        elif self._current_token() == "true":
             self.vm_writer.write_push("constant", 1)
             self.vm_writer.write_arithmetic("neg")
         else:
             self.vm_writer.write_push("pointer", 0)
         self._advance()
 
-    def compile_term_identifier(self):
-        iden_name = self.tokenizer.identifier()
+    def _compile_term_identifier(self):
+        iden_name = self._current_token()
         self._advance()
-        if self.tokenizer.current_token == ".":  # subroutine call
+        if self._current_token() == ".":
             self._advance()  # subroutine name
-            subroutine_name = self.tokenizer.identifier()
-            self._advance()  # opening parenthesis
-            self.compile_expression_list()
+            subroutine_name = self._current_token()
+            self._advance()  # '('
+            num_args = self.compile_expression_list()
             if iden_name in self.objects:
                 self.vm_writer.write_push(
                     self.symbol_table.kind_of(iden_name),
@@ -319,15 +359,13 @@ class CompilationEngine:
                 )
                 self.vm_writer.write_call(
                     self.objects[iden_name] + "." + subroutine_name,
-                    self.num_args + 1,
+                    num_args + 1,
                 )  # +1 to include 'this'
             else:
-                self.vm_writer.write_call(
-                    iden_name + "." + subroutine_name, self.num_args
-                )
+                self.vm_writer.write_call(iden_name + "." + subroutine_name, num_args)
             self._advance()
 
-        elif self.tokenizer.current_token == "[":
+        elif self._current_token() == "[":
             # let x = arr[i] == push arr, push index, add, pop pointer 1, push that 0, pop x
             self.vm_writer.write_push(
                 self.symbol_table.kind_of(iden_name),
@@ -342,11 +380,11 @@ class CompilationEngine:
             self.vm_writer.write_pop("pointer", 1)  # I pop the index into "that 0".
             self.vm_writer.write_push("that", 0)
 
-        elif self.tokenizer.current_token == "(":
+        elif self._current_token() == "(":
             self.vm_writer.write_push("pointer", 0)
-            self.compile_expression_list()
+            num_args = self.compile_expression_list()
             self.vm_writer.write_call(
-                self.class_name + "." + iden_name, self.num_args + 1
+                self.class_name + "." + iden_name, num_args + 1
             )  # + 1 because of "this"
             self._advance()
 
@@ -356,38 +394,43 @@ class CompilationEngine:
                 self.symbol_table.index_of(iden_name),
             )
 
-    def compile_term_symbol(self):
-        if self.tokenizer.current_token == "(":
+    def _compile_term_symbol(self):
+        if self._current_token() == "(":
             self._advance()
             self.compile_expression()
             self._advance()
-        elif self.tokenizer.current_token in {"-", "~"}:
-            if (
-                self.tokenizer.current_token == "-"
-            ):  # I can't have '-' as two different operators in the commands dictionary. (sub & neg)
-                self.op = "neg"
-            else:
-                self.op = self.tokenizer.current_token
+        elif self._current_token() in {"-", "~"}:
+            op = "neg" if self._current_token() == "-" else self._current_token()
             self._advance()
             self.compile_expression()
-            self.vm_writer.write_arithmetic(self.op)
+            self.vm_writer.write_arithmetic(op)
 
     def compile_term(self):
-        # TERM SYNTAX: intConst | strConst | keywordConst | (varName | varName '[' expression ']') | subroutineCall | '(' expression ')' | unaryOp term.
-        if self.tokenizer.token_type() == "int_const":
-            self.compile_term_int()
-
-        elif self.tokenizer.token_type() == "string_const":
-            self.compile_term_string()
-
-        elif self.tokenizer.token_type() == "keyword":  # true, false, null, and this.
-            self.compile_term_keyword()
-
-        elif self.tokenizer.token_type() == "identifier":
-            self.compile_term_identifier()
-
-        elif self.tokenizer.token_type() == "symbol":
-            self.compile_term_symbol()
+        """Term syntax:
+        `intConst`
+        | `strConst`
+        | `keywordConst`
+        | `varName`
+        | `varName [ expression ]`
+        | `subroutineCall`
+        | `( expression )`
+        | `unaryOp term`.
+        """
+        match self.tokenizer.token_type():
+            case "int_const":
+                self._compile_term_int()
+            case "string_const":
+                self._compile_term_string()
+            case "keyword":
+                self._compile_term_keyword()
+            case "identifier":
+                self._compile_term_identifier()
+            case "symbol":
+                self._compile_term_symbol()
+            case _:
+                raise ValueError(
+                    f"Unexpected token type: {self.tokenizer.token_type()}"
+                )
 
     def close(self):
         self.tokenizer.close()
@@ -396,8 +439,5 @@ class CompilationEngine:
 
 
 if __name__ == "__main__":
-    code_generator = CompilationEngine(
-        "./Pong/PongGame.jack", "./Pong/PongGame.vm"
-    )  # enter file/directory path.
+    code_generator = CompilationEngine("./Pong/PongGame.jack", "./Pong/PongGame.vm")
     code_generator.compile_class()
-    code_generator.close()
