@@ -125,14 +125,11 @@ class CompilationEngine:
             self._advance()
             if self._current_token() != ")":
                 iden_type = self._current_token()  # type. and I should think about the possibility of it being an 'identifier'
-                # print("\niden type: ", self._current_token())
                 self._advance()
-                # print("iden name: ", self._current_token())
                 self.symbol_table.define(
                     self._current_token(), iden_type, "arg"
                 )  # varName
                 self._advance()
-                # print("comma or ')':", self._current_token(), '\n')
 
     def compile_var_dec(self):
         """

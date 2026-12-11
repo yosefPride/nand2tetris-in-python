@@ -1,3 +1,5 @@
+#!/bin/python3
+
 class SymbolTable:
     # TODO: check for variables in the class scope if they aren't found in the subroutine scope.
     # TODO: create a class scope table and a subroutine scope table (instead of the current 4)
